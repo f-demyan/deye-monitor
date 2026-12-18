@@ -1,0 +1,61 @@
+name: Deye battery temperature
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"   # every 15 min (GitHub may start it late)
+    - cron: "0 14 * * *"  # daily status, 14:00 UTC = 9:00 New York in winter (10:00 in summer)
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "normal / daily / list-keys / test-telegram"
+        default: normal
+
+concurrency:
+  group: deye-temp
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install --quiet requests
+
+      - name: Restore state
+        uses: actions/cache/restore@v4
+        with:
+          path: state.json
+          key: deye-state-${{ github.run_id }}
+          restore-keys: deye-state-
+
+      - name: Check temperature
+        env:
+          DEYE_APP_ID: ${{ secrets.DEYE_APP_ID }}
+          DEYE_APP_SECRET: ${{ secrets.DEYE_APP_SECRET }}
+          DEYE_EMAIL: ${{ secrets.DEYE_EMAIL }}
+          DEYE_PASSWORD: ${{ secrets.DEYE_PASSWORD }}
+          DEYE_DEVICE_SN: ${{ secrets.DEYE_DEVICE_SN }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          LIST_KEYS: ${{ github.event.inputs.mode == 'list-keys' && '1' || '' }}
+        run: |
+          if [ "${{ github.event.inputs.mode }}" = "test-telegram" ]; then
+            python deye_temp_alert.py --test-telegram
+          elif [ "${{ github.event.schedule }}" = "0 14 * * *" ] || [ "${{ github.event.inputs.mode }}" = "daily" ]; then
+            python deye_temp_alert.py --daily
+          else
+            python deye_temp_alert.py
+          fi
+
+      - name: Save state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state.json
+          key: deye-state-${{ github.run_id }}
